@@ -1,0 +1,180 @@
+# reactor_batch.py
+# Simulador de reactor discontinuo con cinética de Monod
+# Sin ecuación de debris/residuos
+
+import numpy as np
+from scipy.integrate import solve_ivp
+import matplotlib.pyplot as plt
+import streamlit as st
+
+# -----------------------------
+# Definición del modelo
+# -----------------------------
+def batch_reactor(t, y, q_max, K, b, Y):
+    """
+    Modelo de reactor discontinuo (batch) sin residuos (debris).
+
+    y[0] = S  -> sustrato (DBO) [mg/L]
+    y[1] = X  -> biomasa activa [mg/L]
+    """
+    S, X = y
+
+    # Proteger contra S negativa o denom = 0
+    S = max(S, 0.0)
+    denom = K + S if (K + S) > 1e-9 else 1e-9
+
+    # Tasa específica de consumo de sustrato (q)
+    rate = q_max * S / denom    # [mgDBO/mgSSV·d]
+
+    # Ecuaciones diferenciales
+    dSdt = - rate * X                          # consumo de sustrato
+    dXdt = Y * rate * X - b * X               # crecimiento - decaimiento
+
+    return [dSdt, dXdt]
+
+
+def run_simulation(q_max, K, b, Y, S0, X0, t_max, n_puntos):
+    """
+    Resuelve las ecuaciones diferenciales para el reactor batch.
+    """
+    t_span = (0.0, t_max)
+    y0 = [S0, X0]
+
+    t_eval = np.linspace(t_span[0], t_span[1], n_puntos)
+
+    sol = solve_ivp(
+        batch_reactor,
+        t_span,
+        y0,
+        args=(q_max, K, b, Y),
+        t_eval=t_eval,
+        method="RK45"
+    )
+
+    t = sol.t
+    S = sol.y[0]
+    X = sol.y[1]
+
+    return t, S, X
+
+
+# -----------------------------
+# Interfaz en Streamlit
+# -----------------------------
+
+st.title("Reactor discontinuo - Cinética de Monod (sin residuos)")
+st.write(
+    """
+    Simulador de un reactor discontinuo de lodos activados.
+    
+    Se muestran las curvas de **sustrato (DBO)** y **biomasa activa** en función del tiempo.
+    Puedes modificar las constantes cinéticas y las condiciones iniciales 
+    usando los *sliders* de la barra lateral.
+    """
+)
+
+st.sidebar.header("Parámetros cinéticos")
+
+q_max = st.sidebar.slider(
+    "q_max [mg DBO / mg SSVa·d]",
+    min_value=1.0,
+    max_value=20.0,
+    value=10.0,
+    step=0.5,
+)
+
+K = st.sidebar.slider(
+    "K (constante de saturación) [mg DBO/L]",
+    min_value=1.0,
+    max_value=100.0,
+    value=20.0,
+    step=1.0,
+)
+
+b = st.sidebar.slider(
+    "b (decaimiento endógeno) [1/d]",
+    min_value=0.0,
+    max_value=0.5,
+    value=0.15,
+    step=0.01,
+)
+
+Y = st.sidebar.slider(
+    "Y (rendimiento) [mg SSVa / mg DBO]",
+    min_value=0.10,
+    max_value=0.80,
+    value=0.42,
+    step=0.01,
+)
+
+st.sidebar.header("Condiciones iniciales y tiempo")
+
+S0 = st.sidebar.slider(
+    "S₀ (DBO inicial) [mg/L]",
+    min_value=100.0,
+    max_value=2000.0,
+    value=1000.0,
+    step=50.0,
+)
+
+X0 = st.sidebar.slider(
+    "X₀ (biomasa inicial) [mg SSVa/L]",
+    min_value=0.01,
+    max_value=1.0,
+    value=0.10,
+    step=0.01,
+)
+
+t_max = st.sidebar.slider(
+    "Tiempo de reacción [días]",
+    min_value=0.5,
+    max_value=20.0,
+    value=5.0,
+    step=0.5,
+)
+
+n_puntos = st.sidebar.slider(
+    "Número de puntos en la simulación",
+    min_value=50,
+    max_value=400,
+    value=200,
+    step=10,
+)
+
+# -----------------------------
+# Ejecutar simulación
+# -----------------------------
+t, S, X = run_simulation(q_max, K, b, Y, S0, X0, t_max, n_puntos)
+
+# -----------------------------
+# Gráficas
+# -----------------------------
+fig, ax1 = plt.subplots(figsize=(8, 4))
+
+# Sustrato
+ax1.plot(t, S, label="Sustrato S (DBO)", linewidth=2)
+ax1.set_xlabel("Tiempo [d]")
+ax1.set_ylabel("Sustrato S [mg DBO/L]")
+ax1.grid(True)
+
+# Biomasa en eje secundario
+ax2 = ax1.twinx()
+ax2.plot(t, X, "--", label="Biomasa X", linewidth=2)
+ax2.set_ylabel("Biomasa X [mg SSVa/L]")
+
+# Leyenda combinada
+lines_1, labels_1 = ax1.get_legend_handles_labels()
+lines_2, labels_2 = ax2.get_legend_handles_labels()
+ax1.legend(lines_1 + lines_2, labels_1 + labels_2, loc="best")
+
+st.pyplot(fig)
+
+# Tabla opcional de resultados
+st.subheader("Valores numéricos (muestra)")
+st.dataframe(
+    {
+        "t [d]": t,
+        "S [mg DBO/L]": S,
+        "X [mg SSVa/L]": X,
+    }
+)
